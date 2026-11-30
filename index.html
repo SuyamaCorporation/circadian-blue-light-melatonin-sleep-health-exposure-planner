@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>概日リズム ブルーライト 睡眠健康プランナー</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: #0f172a; color: #e2e8f0; }
+  input[type=time], select { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px; padding: 4px 8px; }
+  input[type=range] { accent-color: #818cf8; }
+  .bar { transition: height 0.4s; }
+  .score-ring { stroke-dasharray: 251; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; transition: stroke-dashoffset 0.8s; }
+</style>
+</head>
+<body class="min-h-screen">
+<div class="max-w-5xl mx-auto p-4 flex flex-col gap-5">
+  <h1 class="text-center text-indigo-300 font-bold text-xl">概日リズム ブルーライト・メラトニン 睡眠プランナー</h1>
+
+  <!-- Input Section -->
+  <div class="bg-gray-900 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+    <div class="flex flex-col gap-2">
+      <label class="text-indigo-300 text-sm font-semibold" for="wakeTime">起床時刻</label>
+      <input type="time" id="wakeTime" value="07:00" aria-label="起床時刻">
+    </div>
+    <div class="flex flex-col gap-2">
+      <label class="text-indigo-300 text-sm font-semibold" for="sleepTarget">就寝目標時刻</label>
+      <input type="time" id="sleepTarget" value="23:00" aria-label="就寝目標時刻">
+    </div>
+    <div class="flex flex-col gap-2 sm:col-span-2">
+      <label class="text-indigo-300 text-sm font-semibold">日中の画面使用時間帯</label>
+      <div class="flex flex-wrap gap-4">
+        <label class="flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" id="usAM" checked class="accent-indigo-400 w-4 h-4" aria-label="午前の画面使用">
+          <span class="text-sm">午前 (06:00-12:00)</span>
+        </label>
+        <label class="flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" id="usPM" checked class="accent-indigo-400 w-4 h-4" aria-label="午後の画面使用">
+          <span class="text-sm">午後 (12:00-18:00)</span>
+        </label>
+        <label class="flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" id="usEvening" checked class="accent-indigo-400 w-4 h-4" aria-label="夜間の画面使用">
+          <span class="text-sm">夜間 (18:00-就寝)</span>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- Score + Recommendation -->
+  <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+    <div class="bg-gray-900 rounded-xl p-4 flex flex-col items-center justify-center gap-2">
+      <span class="text-indigo-300 text-sm font-semibold">睡眠スコア</span>
+      <svg width="90" height="90" viewBox="0 0 90 90" role="img" aria-label="睡眠スコアリング">
+        <circle cx="45" cy="45" r="40" fill="none" stroke="#1e293b" stroke-width="8"/>
+        <circle id="scoreArc" cx="45" cy="45" r="40" fill="none" stroke="#818cf8" stroke-width="8"
+          class="score-ring" stroke-dashoffset="251"/>
+      </svg>
+      <span id="scoreNum" class="text-3xl font-bold text-indigo-300">-</span>
+      <span class="text-xs text-gray-400">/ 100点</span>
+    </div>
+    <div class="sm:col-span-2 bg-gray-900 rounded-xl p-4 flex flex-col gap-3">
+      <span class="text-indigo-300 text-sm font-semibold">推奨アクション</span>
+      <div id="recommendations" class="flex flex-col gap-2 text-sm text-gray-300"></div>
+    </div>
+  </div>
+
+  <!-- 24h Timeline: Blue light exposure -->
+  <div class="bg-gray-900 rounded-xl p-4">
+    <div class="text-indigo-300 text-sm font-semibold mb-3">24時間 ブルーライト影響度タイムライン</div>
+    <div class="flex gap-0.5 items-end h-24" id="timeline" role="img" aria-label="ブルーライト影響度タイムライン"></div>
+    <div class="flex justify-between text-xs text-gray-500 mt-1">
+      <span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span>
+    </div>
+  </div>
+
+  <!-- Melatonin curve -->
+  <div class="bg-gray-900 rounded-xl p-4">
+    <div class="text-indigo-300 text-sm font-semibold mb-3">メラトニン分泌推定曲線</div>
+    <canvas id="melatoninCanvas" width="800" height="140" class="w-full rounded"
+      aria-label="メラトニン分泌推定グラフ" role="img"></canvas>
+  </div>
+</div>
+
+<script>
+function timeToH(str) {
+  const [h,m]=(str||'00:00').split(':').map(Number);
+  return h + m/60;
+}
+
+function computeScore(wakeH, sleepH, useAM, usePM, useEvening) {
+  let score = 100;
+  const sleepDuration = sleepH > wakeH ? 24 - sleepH + wakeH : wakeH - sleepH;
+  if(sleepDuration < 7) score -= (7-sleepDuration)*8;
+  if(sleepDuration > 9) score -= (sleepDuration-9)*5;
+  if(useEvening) score -= 20;
+  if(usePM && !useAM) score += 5;
+  const blueStopH = sleepH - 2;
+  if(useEvening && blueStopH < sleepH - 1) score -= 10;
+  return Math.max(0, Math.min(100, Math.round(score)));
+}
+
+function getBlueExposure(h, wakeH, sleepH, useAM, usePM, useEvening) {
+  if(h < wakeH) return 0.05;
+  const eveningStart = 18;
+  if(h >= eveningStart && h < sleepH) {
+    return useEvening ? 0.9 : 0.1;
+  }
+  if(h >= 12 && h < eveningStart) return usePM ? 0.6 : 0.1;
+  if(h >= wakeH && h < 12) return useAM ? 0.5 : 0.1;
+  return 0.05;
+}
+
+function getMelatonin(h, sleepH, wakeH, useEvening) {
+  const blueStopH = useEvening ? sleepH - 0.5 : sleepH - 2;
+  const peakH = (sleepH + 2) % 24;
+  const declineH = wakeH + 1;
+  if(h >= blueStopH && h < peakH) {
+    return (h - blueStopH) / (peakH - blueStopH);
+  }
+  if(h >= peakH || h < declineH) {
+    const after = h >= peakH ? h - peakH : (24 - peakH + h);
+    return Math.max(0, 1 - after / (declineH + 24 - peakH) * 1.2);
+  }
+  return 0;
+}
+
+function getRecommendations(wakeH, sleepH, useAM, usePM, useEvening) {
+  const recs = [];
+  const blueStopH = sleepH - 2;
+  const h = Math.floor(blueStopH);
+  const m = Math.round((blueStopH - h) * 60);
+  const pad = n => String(n).padStart(2,'0');
+  recs.push(`💡 ブルーライト抑制開始推奨時刻: <strong>${pad(h)}:${pad(m)}</strong>（就寝2時間前）`);
+  if(useEvening) recs.push('📵 夜間の画面使用はメラトニン分泌を最大50%抑制します。f.luxやNight Shiftを有効化してください。');
+  const dur = sleepH > wakeH ? 24 - sleepH + wakeH : wakeH - sleepH;
+  if(dur < 7) recs.push(`⏰ 推定睡眠時間: ${dur.toFixed(1)}h — 7〜9時間を目標にしてください。`);
+  else recs.push(`✅ 推定睡眠時間: ${dur.toFixed(1)}h — 適切な睡眠時間です。`);
+  recs.push(`☀️ 起床後30分以内の自然光を浴びると概日リズムが整います（現在の起床: ${pad(Math.floor(wakeH))}:${pad(Math.round((wakeH%1)*60))}）`);
+  return recs;
+}
+
+function render() {
+  const wakeH = timeToH(document.getElementById('wakeTime').value);
+  const sleepH = timeToH(document.getElementById('sleepTarget').value);
+  const useAM = document.getElementById('usAM').checked;
+  const usePM = document.getElementById('usPM').checked;
+  const useEvening = document.getElementById('usEvening').checked;
+
+  // Score
+  const score = computeScore(wakeH, sleepH, useAM, usePM, useEvening);
+  document.getElementById('scoreNum').textContent = score;
+  const arc = document.getElementById('scoreArc');
+  arc.style.strokeDashoffset = 251 - (251 * score / 100);
+  arc.style.stroke = score >= 70 ? '#34d399' : score >= 40 ? '#fbbf24' : '#f87171';
+
+  // Recommendations
+  const recs = getRecommendations(wakeH, sleepH, useAM, usePM, useEvening);
+  document.getElementById('recommendations').innerHTML = recs.map(r=>`<div>${r}</div>`).join('');
+
+  // Timeline
+  const timeline = document.getElementById('timeline');
+  timeline.innerHTML = '';
+  for(let hh=0; hh<24; hh++) {
+    const exp = getBlueExposure(hh, wakeH, sleepH, useAM, usePM, useEvening);
+    const bar = document.createElement('div');
+    bar.className = 'bar flex-1 rounded-t';
+    bar.style.height = (exp * 100) + '%';
+    const hue = 230 - exp * 40;
+    const sat = 60 + exp * 40;
+    const lig = 30 + exp * 35;
+    bar.style.background = `hsl(${hue},${sat}%,${lig}%)`;
+    bar.title = `${hh}:00 — 影響度${Math.round(exp*100)}%`;
+    timeline.appendChild(bar);
+  }
+
+  // Melatonin canvas
+  const mc = document.getElementById('melatoninCanvas');
+  const ctx = mc.getContext('2d');
+  const W = mc.width, H = mc.height;
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle = '#111827';
+  ctx.fillRect(0,0,W,H);
+  // Grid
+  ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+  ctx.lineWidth=1;
+  for(let i=0;i<=4;i++){
+    const x=i/4*W;
+    ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();
+  }
+  // Melatonin curve
+  const grad = ctx.createLinearGradient(0,0,0,H);
+  grad.addColorStop(0,'rgba(129,140,248,0.8)');
+  grad.addColorStop(1,'rgba(129,140,248,0.1)');
+  ctx.beginPath();
+  for(let i=0;i<=240;i++){
+    const hh=i/10;
+    const lev=getMelatonin(hh, sleepH, wakeH, useEvening);
+    const x=(hh/24)*W;
+    const y=H-(lev*(H-20)+10);
+    if(i===0)ctx.moveTo(x,y); else ctx.lineTo(x,y);
+  }
+  ctx.strokeStyle='#818cf8';
+  ctx.lineWidth=2.5;
+  ctx.stroke();
+  ctx.lineTo(W,H);ctx.lineTo(0,H);ctx.closePath();
+  ctx.fillStyle=grad;ctx.fill();
+  // Labels
+  ctx.fillStyle='rgba(165,180,252,0.6)';
+  ctx.font='11px sans-serif';
+  ctx.fillText('00:00',4,H-4);
+  ctx.fillText('06:00',W/4-20,H-4);
+  ctx.fillText('12:00',W/2-20,H-4);
+  ctx.fillText('18:00',W*3/4-20,H-4);
+  ctx.fillText('24:00',W-45,H-4);
+  ctx.fillStyle='#a5b4fc';
+  ctx.font='10px sans-serif';
+  ctx.fillText('メラトニン分泌量（推定）',8,14);
+}
+
+['wakeTime','sleepTarget'].forEach(id=>document.getElementById(id).addEventListener('change',render));
+['usAM','usPM','usEvening'].forEach(id=>document.getElementById(id).addEventListener('change',render));
+render();
+</script>
+</body>
+</html>
